@@ -141,6 +141,12 @@ namespace MediaBrowser.Model.Users
 
         public bool EnablePlaybackRemuxing { get; set; }
 
+        /// <summary>
+        /// Gets or sets a value indicating whether to force transcoding for this user.
+        /// </summary>
+        /// <value><c>true</c> if transcoding should be forced; otherwise, <c>false</c>.</value>
+        public bool ForceTranscoding { get; set; }
+
         public bool ForceRemoteSourceTranscoding { get; set; }
 
         public bool EnableContentDeletion { get; set; }

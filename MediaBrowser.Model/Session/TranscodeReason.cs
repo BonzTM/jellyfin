@@ -43,5 +43,8 @@ namespace MediaBrowser.Model.Session
         UnknownVideoStreamInfo = 1 << 21,
         UnknownAudioStreamInfo = 1 << 22,
         DirectPlayError = 1 << 23,
+
+        // Admin requested
+        ForceTranscode = 1 << 24,
     }
 }

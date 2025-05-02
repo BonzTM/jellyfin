@@ -374,6 +374,8 @@ namespace Jellyfin.Server.Implementations.Users
                     EnablePublicSharing = user.HasPermission(PermissionKind.EnablePublicSharing),
                     EnableCollectionManagement = user.HasPermission(PermissionKind.EnableCollectionManagement),
                     EnableSubtitleManagement = user.HasPermission(PermissionKind.EnableSubtitleManagement),
+                    // Add the new ForceTranscoding permission
+                    ForceTranscoding = user.HasPermission(PermissionKind.ForceTranscoding),
                     AccessSchedules = user.AccessSchedules.ToArray(),
                     BlockedTags = user.GetPreference(PreferenceKind.BlockedTags),
                     AllowedTags = user.GetPreference(PreferenceKind.AllowedTags),
@@ -703,6 +705,9 @@ namespace Jellyfin.Server.Implementations.Users
                 user.SetPermission(PermissionKind.EnableLyricManagement, policy.EnableLyricManagement);
                 user.SetPermission(PermissionKind.ForceRemoteSourceTranscoding, policy.ForceRemoteSourceTranscoding);
                 user.SetPermission(PermissionKind.EnablePublicSharing, policy.EnablePublicSharing);
+
+                // Add the new ForceTranscoding permission
+                user.SetPermission(PermissionKind.ForceTranscoding, policy.ForceTranscoding);
 
                 user.AccessSchedules.Clear();
                 foreach (var policyAccessSchedule in policy.AccessSchedules)

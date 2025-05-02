@@ -212,14 +212,35 @@ public class MediaInfoHelper
 
         var user = _userManager.GetUserById(userId) ?? throw new ResourceNotFoundException();
 
-        if (!enableDirectPlay)
-        {
-            mediaSource.SupportsDirectPlay = false;
-        }
+        // Store the initially calculated max bitrate based on user/server limits
+        var effectiveMaxBitrate = GetMaxBitrate(maxBitrate, user, ipAddress);
+        options.MaxBitrate = effectiveMaxBitrate;
 
-        if (!enableDirectStream || !allowVideoStreamCopy)
+        bool forceTranscoding = user.HasPermission(PermissionKind.ForceTranscoding);
+        if (forceTranscoding)
         {
+            _logger.LogInformation("User {0} policy requires ForceTranscoding.", user.Username);
+            // Ensure transcoding is forced by disabling direct methods and stream copying in options
+            options.EnableDirectPlay = false;
+            options.EnableDirectStream = false;
+            options.AllowVideoStreamCopy = false;
+            options.AllowAudioStreamCopy = false;
+            // Also update the mediaSource flags directly
+            mediaSource.SupportsDirectPlay = false;
             mediaSource.SupportsDirectStream = false;
+        }
+        else
+        {
+            // Respect explicit request flags if not forcing transcode
+            if (!enableDirectPlay)
+            {
+                mediaSource.SupportsDirectPlay = false;
+            }
+
+            if (!enableDirectStream || !allowVideoStreamCopy) // Direct Stream requires video copy allowed
+            {
+                mediaSource.SupportsDirectStream = false;
+            }
         }
 
         if (!enableTranscoding)
@@ -244,8 +265,6 @@ public class MediaInfoHelper
                 user.HasPermission(PermissionKind.EnableAudioPlaybackTranscoding));
         }
 
-        options.MaxBitrate = GetMaxBitrate(maxBitrate, user, ipAddress);
-
         if (!options.ForceDirectStream)
         {
             // direct-stream http streaming is currently broken
@@ -259,6 +278,70 @@ public class MediaInfoHelper
 
         if (streamInfo is not null)
         {
+            // Apply Force Transcoding logic AFTER StreamBuilder runs, to override its decisions and adjust bitrate
+            if (forceTranscoding)
+            {
+                _logger.LogDebug("Applying ForceTranscoding logic to streamInfo.");
+                streamInfo.PlayMethod = PlayMethod.Transcode; // Force transcode
+
+                // Determine media bitrate from the selected stream
+                long? mediaBitrate = null;
+                if (streamInfo.TargetVideoStream?.BitRate.HasValue ?? false) {
+                    mediaBitrate = streamInfo.TargetVideoStream.BitRate.Value;
+                } else if (streamInfo.TargetAudioStream?.BitRate.HasValue ?? false) {
+                    // Use audio bitrate if video is not present or has no bitrate
+                    mediaBitrate = streamInfo.TargetAudioStream.BitRate.Value;
+                }
+
+                if (mediaBitrate.HasValue)
+                {
+                    long? targetBitrate = null;
+                    if (effectiveMaxBitrate.HasValue) // User/Server limit exists
+                    {
+                        if (mediaBitrate.Value < effectiveMaxBitrate.Value)
+                        {
+                            // Rule 3: Media bitrate < user limit -> target = 99% of media
+                            targetBitrate = (long)(mediaBitrate.Value * 0.99);
+                            _logger.LogDebug("Force Transcoding Rule 3: MediaBitrate ({0}) < UserLimit ({1}). Target: {2}", mediaBitrate.Value, effectiveMaxBitrate.Value, targetBitrate);
+                        }
+                        else // User limit <= Media bitrate
+                        {
+                            // Rule 4: User limit <= media bitrate -> target = user limit
+                            targetBitrate = effectiveMaxBitrate.Value;
+                             _logger.LogDebug("Force Transcoding Rule 4: UserLimit ({0}) <= MediaBitrate ({1}). Target: {2}", effectiveMaxBitrate.Value, mediaBitrate.Value, targetBitrate);
+                        }
+                    }
+                    else
+                    {
+                        // No user/server limit, but force transcode is on. Default to 99% of media bitrate to ensure transcode happens.
+                        targetBitrate = (long)(mediaBitrate.Value * 0.99);
+                        _logger.LogDebug("Force Transcoding: No user limit. Defaulting target to 99% of MediaBitrate ({0}): {1}", mediaBitrate.Value, targetBitrate);
+                    }
+
+                    // Ensure bitrate is valid
+                    if (targetBitrate.HasValue && targetBitrate.Value <= 0) {
+                         _logger.LogWarning("Force Transcoding: Calculated target bitrate {0} is invalid. Resetting to null.", targetBitrate.Value);
+                         targetBitrate = null;
+                    }
+
+                    // Update the options that StreamBuilder.ToUrl will use
+                    options.MaxBitrate = targetBitrate.HasValue ? (int?)targetBitrate.Value : null;
+                    // Also update streamInfo directly as some properties might be read from it
+                    streamInfo.VideoBitrate = options.MaxBitrate; // Assuming this affects the final URL generation
+                }
+                else
+                {
+                     _logger.LogDebug("Force Transcoding: Media bitrate unknown. Forcing transcode with effective max bitrate: {0}", options.MaxBitrate?.ToString() ?? "Unlimited");
+                     // Keep options.MaxBitrate as effectiveMaxBitrate (or null if no limit)
+                }
+
+                // Ensure TranscodeReasons reflects the forced action if no other reasons exist
+                if (streamInfo.TranscodeReasons == 0)
+                {
+                    streamInfo.TranscodeReasons = TranscodeReason.ForceTranscode; // Assuming such a reason exists or can be added
+                }
+            }
+
             streamInfo.PlaySessionId = playSessionId;
             streamInfo.StartPositionTicks = startTimeTicks;
 
@@ -309,9 +392,13 @@ public class MediaInfoHelper
             {
                 if (!mediaSource.SupportsDirectPlay && (mediaSource.SupportsTranscoding || mediaSource.SupportsDirectStream))
                 {
+                    // If forceTranscoding was true, streamInfo.PlayMethod is already Transcode.
+                    // If not, StreamBuilder's decision is used.
+                    // This ensures TranscodingUrl is generated when needed.
                     streamInfo.PlayMethod = PlayMethod.Transcode;
                     mediaSource.TranscodingUrl = streamInfo.ToUrl(null, claimsPrincipal.GetToken(), null);
 
+                    // Append flags based on original request, not forced settings
                     if (!allowVideoStreamCopy)
                     {
                         mediaSource.TranscodingUrl += "&allowVideoStreamCopy=false";

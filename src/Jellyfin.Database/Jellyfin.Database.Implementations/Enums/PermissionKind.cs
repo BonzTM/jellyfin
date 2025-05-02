@@ -124,4 +124,9 @@ public enum PermissionKind
     /// Whether the user can edit lyrics.
     /// </summary>
     EnableLyricManagement = 23,
+
+    /// <summary>
+    /// Whether the server should always transcode media for the user, regardless of client capabilities or user settings.
+    /// </summary>
+    ForceTranscoding = 24
 }
